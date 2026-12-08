@@ -10,6 +10,14 @@ const nextConfig: NextConfig = {
     ],
     maximumRedirects: 0,
   },
+  // The booking portal now lives at the root of the subdomain. Keep old /book
+  // links working (query strings such as ?orderId= are preserved).
+  async redirects() {
+    return [
+      { source: "/book", destination: "/", permanent: true },
+      { source: "/book/:path*", destination: "/:path*", permanent: true },
+    ];
+  },
   async headers() {
     return [
       {

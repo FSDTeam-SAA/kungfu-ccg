@@ -13,9 +13,9 @@ const poppins = Poppins({
 });
 
 export const metadata: Metadata = {
-  title: "sktch Labs",
+  title: "CCG",
   description:
-    "Design amazing digital experiences that create more happy in the world.",
+    "Book Your Shipment Today With Car Carrier Group. Fill out the form below to the best of your ability and we'll take it from there.",
 };
 
 export default async function RootLayout({
