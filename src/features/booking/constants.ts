@@ -1,3 +1,5 @@
+import { bookingConfig } from "./config";
+
 export const CATEGORIES = ["vehicle", "freight", "heavy_equipment"] as const;
 
 export const CATEGORY_OPTIONS = [
@@ -7,12 +9,13 @@ export const CATEGORY_OPTIONS = [
 ] as const;
 
 export const BOOKING_STEPS = [
-  { id: "shipment", label: "Order Details" },
-  { id: "contact", label: "Customer Info" },
-  { id: "quote", label: "Order Total" },
-  { id: "details", label: "Pickup & Delivery" },
-  { id: "payment", label: "Payment" },
+  { id: "vehicle", label: "Vehicle & route" },
+  { id: "contact", label: "Schedule & contact" },
+  { id: "payment", label: "Review & pay" },
 ] as const;
+
+/** Categories offered now. Freight and heavy equipment return in a later phase. */
+export const ENABLED_CATEGORIES: readonly (typeof CATEGORIES)[number][] = ["vehicle"];
 
 export const LAST_STEP = BOOKING_STEPS.length - 1;
 
@@ -60,17 +63,22 @@ export const US_STATES = [
 
 // --- Payment options (PLACEHOLDER business rules — confirm with the client) ---
 
-/** Discount for paying the whole order upfront (Figma: "Save 2%"). */
-export const FULL_PAY_DISCOUNT_RATE = 0.02;
-/** Lowest advance the customer may pay to confirm a booking. */
-export const MIN_ADVANCE_PERCENT = 20;
-export const DEFAULT_ADVANCE_PERCENT = 30;
+/** Discount for paying the whole order upfront. Value lives in config. */
+export const FULL_PAY_DISCOUNT_RATE = bookingConfig.pricing.payInFullDiscountRate;
+/** Lowest down payment the customer may pay; the balance is due at pickup. */
+export const MIN_ADVANCE_PERCENT = bookingConfig.pricing.downPaymentPercent;
+export const DEFAULT_ADVANCE_PERCENT = MIN_ADVANCE_PERCENT;
 
 export const ADVANCE_PRESETS = [
-  { percent: 20, label: "Minimum" },
-  { percent: 30, label: "Recommended" },
+  { percent: MIN_ADVANCE_PERCENT, label: "Down payment" },
   { percent: 50, label: "Half upfront" },
+  { percent: 75, label: "Most upfront" },
 ] as const;
+
+export const CARD_FEE_RATE = bookingConfig.pricing.cardFeeRate;
+
+export const PAYMENT_METHODS = ["zelle", "venmo", "cashapp", "card"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 /** How often the confirmation page re-checks a pending payment, and for how long. */
 export const PAYMENT_POLL_INTERVAL_MS = 3_000;

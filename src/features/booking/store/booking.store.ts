@@ -4,7 +4,7 @@ import { LAST_STEP } from "../constants";
 import type {
   ContactFormValues,
   DetailsFormValues,
-  PaymentFormValues,
+  SavedPayment,
   ShipmentFormValues,
 } from "../schemas";
 import type { Offer, Quote } from "../types";
@@ -25,7 +25,7 @@ interface BookingData {
   /** Quote-step offer popup has been closed for the current quote. */
   offerDismissed: boolean;
   details: DetailsFormValues | null;
-  payment: Omit<PaymentFormValues, "acceptTerms"> | null;
+  payment: SavedPayment | null;
   orderId: string | null;
 }
 
@@ -42,7 +42,7 @@ interface BookingActions {
   /** Timer ran out: drop the discount locally (the backend enforces it too). */
   expireOffer: () => void;
   saveDetails: (values: DetailsFormValues) => void;
-  savePayment: (values: Omit<PaymentFormValues, "acceptTerms">) => void;
+  savePayment: (values: SavedPayment) => void;
   setOrderId: (orderId: string) => void;
   reset: () => void;
 }
@@ -63,7 +63,8 @@ const initialData: BookingData = {
 };
 
 const clampStep = (step: number) => Math.min(Math.max(step, 0), LAST_STEP);
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 export const useBookingStore = create<BookingState>()(
   persist(
@@ -83,12 +84,8 @@ export const useBookingStore = create<BookingState>()(
             ? {}
             : { shipment: values, quote: null, offerDismissed: false },
         ),
-      saveContact: (values) =>
-        set((s) =>
-          same(s.contact, values)
-            ? {}
-            : { contact: values, quote: null, offerDismissed: false },
-        ),
+      // Contact doesn't affect the price, so the quote survives edits to it.
+      saveContact: (values) => set({ contact: values }),
 
       setOffer: (offer) =>
         set((s) => ({
@@ -127,7 +124,17 @@ export const useBookingStore = create<BookingState>()(
     }),
     {
       name: "ccg-booking",
-      version: 3,
+      version: 5,
+      // Older drafts had a different shape (5 steps, one vehicle): keep the
+      // contact and offer, restart at step 1 of 3 without a saved shipment.
+      migrate: (persisted) =>
+        ({
+          ...(persisted as object),
+          step: 0,
+          shipment: null,
+          quote: null,
+          details: null,
+        }) as BookingData,
       storage: createJSONStorage(() => sessionStorage),
       // Hydrate manually after mount so server and first client render match.
       skipHydration: true,

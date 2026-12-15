@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BookingFlow } from "@/features/booking";
 import { useBookingStore } from "@/features/booking/store/booking.store";
@@ -17,6 +24,9 @@ jest.mock("@/features/booking/api", () => {
   );
   return { bookingApi: mockBookingApi, isBookingMock: true };
 });
+jest.mock("@/features/booking/lib/confetti", () => ({
+  fireConfetti: jest.fn(),
+}));
 jest.mock("sonner", () => ({
   toast: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
 }));
@@ -40,48 +50,57 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-test("first load shows the $100 offer popup and a ticking 47-minute counter", async () => {
+const landing = () => screen.findByRole("dialog", { name: /you just scored/i });
+
+test("first load shows the $100 reward and a ticking 47-minute counter", async () => {
   renderFlow();
 
-  const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText(/limited offer/i)).toBeInTheDocument();
-  expect(within(dialog).getByText("You just scored $100!")).toBeInTheDocument();
-  expect(within(dialog).getByText("$100 OFF")).toBeInTheDocument();
+  const section = await landing();
+  expect(within(section).getByText(/limited-time reward/i)).toBeInTheDocument();
 
-  // Counter starts at 47:00 (both in the popup and the offer bar)...
+  // Counter starts at 47:00...
   const timers = screen.getAllByRole("timer", { hidden: true });
-  expect(timers.length).toBeGreaterThanOrEqual(2);
   expect(timers[0]).toHaveAccessibleName(/47 minutes 0 seconds/);
 
   // ...and ticks down.
   await act(async () => {
     jest.advanceTimersByTime(5_000);
   });
-  expect(screen.getAllByRole("timer", { hidden: true })[0]).toHaveAccessibleName(
-    /46 minutes 55 seconds/,
-  );
+  expect(
+    screen.getAllByRole("timer", { hidden: true })[0],
+  ).toHaveAccessibleName(/46 minutes 55 seconds/);
+
+  // The amount counts up from $0 on the (fake) clock; by now it has finished.
+  expect(section).toHaveTextContent(/\$100\s*OFF/);
 });
 
-test("claiming on first load closes the popup and the bar keeps counting", async () => {
+test("claiming on first load opens the form and the offer keeps counting", async () => {
   renderFlow();
 
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Claim Offer" }));
+  const section = await landing();
+  fireEvent.click(
+    within(section).getByRole("button", { name: /claim offer/i }),
+  );
 
+  // The modal stays up briefly so the confetti plays, then closes.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), {
+    timeout: 4000,
+  });
   expect(await screen.findByText("$100 discount claimed!")).toBeInTheDocument();
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.getByRole("timer")).toHaveAccessibleName(/minutes/);
+  expect(screen.getAllByRole("timer").length).toBeGreaterThan(0);
   expect(useBookingStore.getState().offer?.status).toBe("claimed");
 });
 
 test("when the 47 minutes run out, the offer shows as expired", async () => {
   renderFlow();
-  await screen.findByRole("dialog");
+  await landing();
 
   await act(async () => {
     jest.advanceTimersByTime(47 * 60_000 + 1_000);
   });
 
-  expect(await screen.findByText(/limited offer has expired/i)).toBeInTheDocument();
+  expect(
+    await screen.findByText(/limited offer has expired/i),
+  ).toBeInTheDocument();
   expect(useBookingStore.getState().offer?.status).toBe("expired");
 });

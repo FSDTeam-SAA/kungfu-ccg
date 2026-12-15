@@ -8,7 +8,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BookingFlow } from "@/features/booking";
 import { isBookingMock } from "@/features/booking/api";
-import { todayIsoDate } from "@/features/booking/schemas";
+import { emptyShipment, todayIsoDate } from "@/features/booking/schemas";
 import { useBookingStore } from "@/features/booking/store/booking.store";
 
 // No env file and no backend, exactly like a fresh checkout: the flow must
@@ -19,6 +19,9 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 };
 Element.prototype.scrollIntoView ??= jest.fn();
+jest.mock("@/features/booking/lib/confetti", () => ({
+  fireConfetti: jest.fn(),
+}));
 jest.mock("sonner", () => ({
   toast: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
 }));
@@ -39,57 +42,79 @@ test("with no backend configured, the mock is used automatically", () => {
   expect(isBookingMock).toBe(true);
 });
 
-test("a customer can go from the order form all the way to payment", async () => {
+test("a customer can go from the offer to the review & pay step in three steps", async () => {
+  // The vehicle type is a Radix dropdown, which jsdom can't open, so the
+  // vehicle & route are pre-saved; everything else is typed like a customer.
+  useBookingStore.getState().saveShipment({
+    ...emptyShipment,
+    category: "vehicle",
+    vehicleType: "sedan",
+    vehicleYear: "2021",
+    vehicleMake: "Toyota",
+    vehicleModel: "Camry",
+    trailerType: "open",
+    condition: "running",
+    pickupLocation: "1234 Market St, Miami, FL 33101",
+    deliveryLocation: "500 Main St, Dallas, TX 75201",
+    deliveryLocationType: "residential",
+    availableDate: todayIsoDate(),
+  });
+
   render(
     <QueryClientProvider client={new QueryClient()}>
       <BookingFlow />
     </QueryClientProvider>,
   );
 
-  // First load: the $100 offer popup with the countdown. Close it.
-  const popup = await screen.findByRole("dialog");
-  expect(within(popup).getByText("$100 OFF")).toBeInTheDocument();
-  fireEvent.click(within(popup).getByRole("button", { name: /close/i }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // Landing: the $100 reward. Claim it.
+  const reward = await screen.findByRole("dialog", {
+    name: /you just scored/i,
+  });
+  // The amount counts up from $0, so wait for the final value.
+  await waitFor(() => expect(reward).toHaveTextContent(/\$100\s*OFF/));
+  fireEvent.click(within(reward).getByRole("button", { name: /claim offer/i }));
 
-  // 1. Order details (freight avoids dropdowns, which jsdom can't open).
-  fireEvent.click(screen.getByRole("radio", { name: /freight/i }));
-  type(/what are you shipping/i, "4 pallets of auto parts");
-  type(/pieces \/ pallets/i, "4");
-  type(/total weight/i, "1200");
-  fireEvent.click(screen.getAllByRole("radio", { name: "No" })[0]);
-  type(/pickup location/i, "Miami, FL");
-  type(/delivery location/i, "Dallas, TX");
-  type(/first available pickup date/i, todayIsoDate());
-  next();
+  // Step 1: the price is already visible, with the discount applied.
+  await screen.findByRole(
+    "heading",
+    { name: "Your vehicle" },
+    { timeout: 4000 },
+  );
+  await waitFor(() =>
+    expect(useBookingStore.getState().quote?.offer?.status).toBe("claimed"),
+  );
+  expect(await screen.findByText("Offer locked in")).toBeInTheDocument();
+  expect(screen.getByText("Step 1 of 3: Vehicle & route")).toBeInTheDocument();
+  next(/continue to schedule & contact/i);
 
-  // 2. Customer info → price is calculated.
-  await screen.findByText("Customer Information");
+  // Step 2: contact + schedule (pickup/delivery pre-filled).
+  await screen.findByRole("heading", { name: "Your contact details" });
   type(/first name/i, "Emily");
   type(/last name/i, "Smith");
   type(/^email/i, "emily@example.com");
   type(/phone number/i, "(555) 555-1234");
-  next(/see my order total/i);
+  expect(screen.getByText("Pickup Information")).toBeInTheDocument();
+  next(/continue to review & pay/i);
 
-  // 3. Order total, with the "$100" offer popup again → claim it.
-  const offer = await screen.findByRole("dialog", {}, { timeout: 3000 });
-  expect(within(offer).getByText("You just scored $100!")).toBeInTheDocument();
-  fireEvent.click(within(offer).getByRole("button", { name: "Claim Offer" }));
-
-  // 4. Pickup & delivery (pre-filled from earlier steps).
-  await screen.findByText("Pickup Information", {}, { timeout: 3000 });
-  next();
-
-  // 5. Complete Your Payment.
+  // Step 3: read-only review with Edit links, then payment.
+  expect(
+    await screen.findByRole("heading", { name: "Review your order" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Emily Smith/)).toBeInTheDocument();
+  expect(
+    screen.getAllByRole("button", { name: /^edit/i }).length,
+  ).toBeGreaterThan(0);
   expect(
     await screen.findByRole("heading", { name: "Complete Your Payment" }),
   ).toBeInTheDocument();
   expect(screen.getByText("Payment Breakdown")).toBeInTheDocument();
-  expect(screen.getByText("Select Advance Payment")).toBeInTheDocument();
-  // The claimed $100 is in the breakdown, and 30% of the discounted total is due.
-  expect(screen.getByText("Limited offer")).toBeInTheDocument();
-  expect(useBookingStore.getState().quote?.offer?.status).toBe("claimed");
-  expect(
-    screen.getByRole("button", { name: /pay now/i }),
-  ).toBeInTheDocument();
-}, 15_000);
+  // Default is a no-fee transfer (Zelle): no card authorization is shown.
+  expect(screen.getByRole("button", { name: /place order/i })).toBeInTheDocument();
+  expect(screen.queryByText("Card payment authorization")).toBeNull();
+
+  // Choosing card adds the fee, the signed authorization and the Pay Now button.
+  fireEvent.click(screen.getByRole("radio", { name: /credit card/i }));
+  expect(await screen.findByText("Card payment authorization")).toBeInTheDocument();
+  expect(screen.getByText("Card processing fee")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /pay now/i })).toBeInTheDocument();
+}, 20_000);

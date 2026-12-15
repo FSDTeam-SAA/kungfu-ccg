@@ -87,7 +87,9 @@ export function useClaim() {
       }
       if (result?.status === "claimed") {
         toast.success(
-          fill(bookingContent.offer.scored, { amount: formatUsd(result.amount) }),
+          fill(bookingContent.offer.scored, {
+            amount: formatUsd(result.amount),
+          }),
         );
       } else {
         toast.error(bookingContent.offer.expiredTitle);

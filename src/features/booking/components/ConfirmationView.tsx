@@ -3,13 +3,15 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { siteContent } from "@/components/layout/site-content";
 import { bookingContent } from "../content";
 import { formatUsd } from "../format";
 import { useOrderStatus } from "../hooks/useBookingApi";
+import { useCelebrate } from "../hooks/useCelebrate";
 import { useBookingStore } from "../store/booking.store";
+import { DrawCheck, OrderIdReveal } from "./OrderIdReveal";
 import { VideoPanel } from "./VideoPanel";
 
 const copy = bookingContent.confirmation;
@@ -18,6 +20,7 @@ export function ConfirmationView() {
   const orderId = useSearchParams().get("orderId");
   const order = useOrderStatus(orderId);
   const status = order.data?.status;
+  const celebrate = useCelebrate();
 
   // Paid: the booking is done, so clear the saved form for the next visit.
   // Not paid: keep it so "Return to payment" lands back on the review step.
@@ -25,8 +28,9 @@ export function ConfirmationView() {
     if (status === "paid") {
       void useBookingStore.persist.clearStorage();
       useBookingStore.getState().reset();
+      celebrate(null, 0.5); // smaller second celebration (skipped for reduced motion)
     }
-  }, [status]);
+  }, [status, celebrate]);
 
   if (!orderId || order.isError) {
     return (
@@ -55,17 +59,30 @@ export function ConfirmationView() {
   }
 
   if (status === "cancelled" || status === "failed") {
-    return (
+    const failedVideo = bookingContent.videos.failed;
+    const message = (
       <Message
         icon={<XCircle className="text-destructive size-12" />}
         title={copy.failedTitle}
         body={copy.failedBody}
         action={
           <Button asChild size="lg">
-            <Link href="/">Return to payment</Link>
+            <Link href="/?step=3">Return to payment</Link>
           </Button>
         }
       />
+    );
+    if (!failedVideo) return message;
+    return (
+      <div className="container mx-auto grid max-w-5xl gap-8 lg:grid-cols-2 lg:items-center">
+        {message}
+        <VideoPanel
+          src={failedVideo.src}
+          poster={failedVideo.poster}
+          label={failedVideo.label}
+          className="lg:aspect-video"
+        />
+      </div>
     );
   }
 
@@ -73,13 +90,15 @@ export function ConfirmationView() {
   return (
     <div className="container mx-auto grid max-w-5xl gap-8 py-12 lg:grid-cols-2 lg:items-center">
       <div className="grid gap-4">
-        <CheckCircle2 className="size-12 text-(--brand-success)" />
+        <DrawCheck className="size-14 text-(--brand-success)" />
         <h2 className="text-primary text-3xl font-bold">{copy.paidTitle}</h2>
         <p className="text-muted-foreground text-lg">{copy.paidBody}</p>
         <dl className="grid gap-1 rounded-lg border bg-white p-4 text-sm">
           <div className="flex justify-between">
             <dt className="text-muted-foreground">Order number</dt>
-            <dd className="font-mono font-semibold">{order.data?.id}</dd>
+            <dd className="text-lg font-semibold">
+              {order.data && <OrderIdReveal id={order.data.id} />}
+            </dd>
           </div>
           {order.data && (
             <>

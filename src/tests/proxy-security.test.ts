@@ -27,6 +27,18 @@ test("production pages have unique nonces and forbid injected inline scripts", a
   expect(mockedGetToken).not.toHaveBeenCalled();
 });
 
+test("CSP allows only the Google hosts address autocomplete needs", async () => {
+  const csp =
+    (await proxy(new NextRequest("https://app.example.com/"))).headers.get(
+      "Content-Security-Policy",
+    ) ?? "";
+  expect(csp).toMatch(/connect-src [^;]*https:\/\/maps\.googleapis\.com/);
+  expect(csp).toMatch(/connect-src [^;]*https:\/\/places\.googleapis\.com/);
+  expect(csp).toMatch(/img-src [^;]*https:\/\/maps\.gstatic\.com/);
+  // The script itself is trusted through the nonce, not by allowing a host.
+  expect(csp).not.toMatch(/script-src [^;]*googleapis/);
+});
+
 test("guests cannot access dashboard pages", async () => {
   mockedGetToken.mockResolvedValue(null);
   const response = await proxy(

@@ -5,6 +5,13 @@ import { cn } from "@/lib/utils";
 export function BookingStepper({ current }: { current: number }) {
   return (
     <nav aria-label="Booking progress">
+      <p
+        className="text-muted-foreground mb-2 text-sm sm:hidden"
+        aria-live="polite"
+      >
+        Step {current + 1} of {BOOKING_STEPS.length}:{" "}
+        {BOOKING_STEPS[current]?.label}
+      </p>
       <ol className="flex items-center">
         {BOOKING_STEPS.map((step, i) => {
           const done = i < current;
@@ -18,11 +25,15 @@ export function BookingStepper({ current }: { current: number }) {
               {i > 0 && (
                 <span
                   aria-hidden="true"
-                  className={cn(
-                    "mx-2 h-1 flex-1 rounded-full",
-                    i <= current ? "bg-primary" : "bg-muted",
-                  )}
-                />
+                  className="bg-muted relative mx-2 h-1 flex-1 overflow-hidden rounded-full"
+                >
+                  <span
+                    className={cn(
+                      "bg-primary absolute inset-0 origin-left transition-transform duration-500 ease-out motion-reduce:transition-none",
+                      i <= current ? "scale-x-100" : "scale-x-0",
+                    )}
+                  />
+                </span>
               )}
               <span className="flex flex-col items-center gap-1">
                 <span
@@ -42,7 +53,9 @@ export function BookingStepper({ current }: { current: number }) {
                 <span
                   className={cn(
                     "hidden text-xs sm:block",
-                    active ? "text-primary font-semibold" : "text-muted-foreground",
+                    active
+                      ? "text-primary font-semibold"
+                      : "text-muted-foreground",
                   )}
                 >
                   {step.label}

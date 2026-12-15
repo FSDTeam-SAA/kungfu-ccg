@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { useForm, useWatch, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Car, Package, Tractor } from "lucide-react";
@@ -21,11 +22,14 @@ import {
 import {
   CATEGORY_OPTIONS,
   CONDITION_OPTIONS,
+  ENABLED_CATEGORIES,
   EQUIPMENT_QUANTITY_OPTIONS,
+  LOCATION_TYPE_OPTIONS,
   TRAILER_OPTIONS,
   VEHICLE_TYPES,
   YES_NO_OPTIONS,
 } from "../../constants";
+import { bookingConfig } from "../../config";
 import { bookingContent } from "../../content";
 import {
   emptyShipment,
@@ -34,6 +38,10 @@ import {
   type ShipmentFormValues,
 } from "../../schemas";
 import { useBookingStore } from "../../store/booking.store";
+import { checkUsAddress } from "../../address";
+import { siteContent } from "@/components/layout/site-content";
+import { AdditionalVehicles } from "../fields/AdditionalVehicles";
+import { AddressField } from "../fields/AddressField";
 import { ChoiceField } from "../fields/ChoiceField";
 import { TextField } from "../fields/TextField";
 import { StepActions, StepCard } from "../StepCard";
@@ -44,7 +52,9 @@ const CATEGORY_ICONS = {
   heavy_equipment: <Tractor className="size-5" />,
 };
 
-const categoryOptions = CATEGORY_OPTIONS.map((o) => ({
+const categoryOptions = CATEGORY_OPTIONS.filter((o) =>
+  ENABLED_CATEGORIES.includes(o.value),
+).map((o) => ({
   ...o,
   icon: CATEGORY_ICONS[o.value],
 }));
@@ -64,6 +74,21 @@ export function ShipmentStep() {
   });
   const category = useWatch({ control: form.control, name: "category" });
 
+  const watched = useWatch({ control: form.control });
+
+  // Price as early as possible: once vehicle + route are valid, save them and
+  // useAutoQuote (mounted in BookingFlow) requests the price. No validation
+  // messages appear from this; it only reads.
+  useEffect(() => {
+    const parsed = shipmentSchema.safeParse(watched);
+    if (!parsed.success) return;
+    const timer = setTimeout(
+      () => saveShipment(parsed.data),
+      bookingConfig.autoQuoteDelayMs,
+    );
+    return () => clearTimeout(timer);
+  }, [watched, saveShipment]);
+
   const onSubmit = (values: ShipmentFormValues) => {
     saveShipment(values);
     next();
@@ -77,17 +102,24 @@ export function ShipmentStep() {
         className="grid gap-6"
       >
         <StepCard title={copy.title}>
-          <ChoiceField
-            control={form.control}
-            name="category"
-            label={copy.categoryLabel}
-            options={categoryOptions}
-            variant="cards"
-            columns={3}
-            hideLabel
-          />
+          {categoryOptions.length > 1 && (
+            <ChoiceField
+              control={form.control}
+              name="category"
+              label={copy.categoryLabel}
+              options={categoryOptions}
+              variant="cards"
+              columns={3}
+              hideLabel
+            />
+          )}
 
-          {category === "vehicle" && <VehicleFields control={form.control} />}
+          {category === "vehicle" && (
+            <>
+              <VehicleFields control={form.control} />
+              <AdditionalVehicles control={form.control} />
+            </>
+          )}
           {category === "freight" && <FreightFields control={form.control} />}
           {category === "heavy_equipment" && (
             <HeavyEquipmentFields control={form.control} />
@@ -95,22 +127,32 @@ export function ShipmentStep() {
         </StepCard>
 
         <StepCard title={copy.routeTitle}>
+          <CrossBorderNotice
+            pickup={watched.pickupLocation ?? ""}
+            delivery={watched.deliveryLocation ?? ""}
+          />
           <div className="grid gap-5 sm:grid-cols-2">
-            <TextField
+            <AddressField
               control={form.control}
               name="pickupLocation"
-              label="Pickup location"
-              placeholder="City, State or ZIP"
+              label="Pickup address (street, city, state, ZIP)"
+              placeholder="e.g., 1234 Market St, San Francisco, CA 94103"
+              autoComplete="street-address"
+              required
+            />
+            <AddressField
+              control={form.control}
+              name="deliveryLocation"
+              label="Delivery address (street, city, state, ZIP)"
+              placeholder="e.g., 500 Main St, Austin, TX 78701"
               autoComplete="off"
               required
             />
-            <TextField
+            <ChoiceField
               control={form.control}
-              name="deliveryLocation"
-              label="Delivery location"
-              placeholder="City, State or ZIP"
-              autoComplete="off"
-              required
+              name="deliveryLocationType"
+              label="Delivery location type"
+              options={LOCATION_TYPE_OPTIONS}
             />
             <TextField
               control={form.control}
@@ -123,7 +165,7 @@ export function ShipmentStep() {
           </div>
         </StepCard>
 
-        <StepActions backDisabled />
+        <StepActions backDisabled nextLabel={copy.continue} />
       </form>
     </Form>
   );
@@ -188,8 +230,15 @@ function VehicleFields({ control }: { control: C }) {
       />
       <TextField
         control={control}
+        name="vehicleColor"
+        label="Colour (optional)"
+        placeholder="e.g., Silver"
+        className="sm:col-span-3"
+      />
+      <TextField
+        control={control}
         name="vin"
-        label="VIN (optional)"
+        label="VIN (Suggested)"
         placeholder="17 characters"
         maxLength={17}
         className="sm:col-span-3"
@@ -329,6 +378,47 @@ function HeavyEquipmentFields({ control }: { control: C }) {
         multiline
         className="sm:col-span-2"
       />
+    </div>
+  );
+}
+
+/** Canada and cross-border requests are not quoted online. */
+function CrossBorderNotice({
+  pickup,
+  delivery,
+}: {
+  pickup: string;
+  delivery: string;
+}) {
+  const blocked = [pickup, delivery].some((a) => {
+    const r = checkUsAddress(a);
+    return !r.ok && r.reason === "canada";
+  });
+  if (!blocked) return null;
+  return (
+    <div
+      role="alert"
+      className="grid gap-2 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+    >
+      <p className="font-semibold">{copy.crossBorderTitle}</p>
+      <p>{copy.crossBorderBody}</p>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 font-medium">
+        <a href={siteContent.phoneHref} className="underline">
+          Call {siteContent.phoneDisplay}
+        </a>
+        <a
+          href={`mailto:${bookingConfig.crossBorder.email}`}
+          className="underline"
+        >
+          Email us
+        </a>
+        <a
+          href={bookingConfig.crossBorder.standardQuoteHref}
+          className="underline"
+        >
+          Standard quote form
+        </a>
+      </p>
     </div>
   );
 }

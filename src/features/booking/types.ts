@@ -69,7 +69,8 @@ export type ShipmentPayload =
 
 export interface CreateQuoteInput {
   shipment: ShipmentPayload;
-  contact: ContactFormValues;
+  /** Not known yet when the price is shown early (step 1). */
+  contact?: ContactFormValues;
   /** Offer started on landing; the backend attaches it to the quote. */
   offerId: string | null;
 }

@@ -21,7 +21,8 @@ test("step navigation stays within bounds", () => {
   s.back();
   expect(useBookingStore.getState().step).toBe(0);
   s.goTo(99);
-  expect(useBookingStore.getState().step).toBe(4);
+  // Three steps: vehicle & route, schedule & contact, review & pay.
+  expect(useBookingStore.getState().step).toBe(2);
 });
 
 test("unchanged shipment keeps the quote; changed shipment clears it", () => {
@@ -38,12 +39,13 @@ test("unchanged shipment keeps the quote; changed shipment clears it", () => {
   expect(useBookingStore.getState().offerDismissed).toBe(false);
 });
 
-test("changing contact details clears the quote", () => {
+test("changing contact details keeps the quote (contact doesn't affect the price)", () => {
   const s = useBookingStore.getState();
   s.saveContact(emptyContact);
   s.setQuote(quote);
   s.saveContact({ ...emptyContact, email: "new@example.com" });
-  expect(useBookingStore.getState().quote).toBeNull();
+  expect(useBookingStore.getState().quote).toEqual(quote);
+  expect(useBookingStore.getState().contact?.email).toBe("new@example.com");
 });
 
 test("claiming the landing offer updates a quote carrying the same offer", () => {

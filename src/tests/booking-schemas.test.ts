@@ -10,8 +10,8 @@ import {
 } from "@/features/booking/schemas";
 
 const route = {
-  pickupLocation: "Miami, FL",
-  deliveryLocation: "Dallas, TX",
+  pickupLocation: "1234 Biscayne Blvd, Miami, FL 33132",
+  deliveryLocation: "500 Main St, Dallas, TX 75201",
   availableDate: todayIsoDate(),
 };
 
@@ -136,6 +136,46 @@ describe("detailsSchema", () => {
   });
 });
 
+describe("US-only addresses and multiple vehicles", () => {
+  test("requires a full US street address", () => {
+    const bad = shipmentSchema.safeParse({ ...vehicle, pickupLocation: "Miami, FL" });
+    expect(issuePaths(bad)).toContain("pickupLocation");
+  });
+
+  test("Canadian addresses are rejected with the call-us message", () => {
+    for (const address of [
+      "100 King St W, Toronto, ON M5X 1A9",
+      "1 Rue Notre-Dame, Montreal, QC",
+      "55 Yonge St, Toronto, Canada",
+    ]) {
+      const result = shipmentSchema.safeParse({ ...vehicle, deliveryLocation: address });
+      expect(issuePaths(result)).toContain("deliveryLocation");
+      expect(JSON.stringify(result.error?.issues)).toMatch(/US locations/);
+    }
+  });
+
+  test("extra vehicles are validated; VIN stays optional", () => {
+    const extra = {
+      vehicleType: "suv" as const,
+      year: "2019",
+      make: "Honda",
+      model: "CR-V",
+      color: "",
+      vin: "",
+    };
+    expect(
+      shipmentSchema.safeParse({ ...vehicle, additionalVehicles: [extra] }).success,
+    ).toBe(true);
+    const result = shipmentSchema.safeParse({
+      ...vehicle,
+      additionalVehicles: [{ ...extra, year: "19", make: "" }],
+    });
+    expect(issuePaths(result)).toEqual(
+      expect.arrayContaining(["additionalVehicles.0.year", "additionalVehicles.0.make"]),
+    );
+  });
+});
+
 describe("paymentSchema", () => {
   const payment = {
     billingAddress: "1 Main St",
@@ -144,6 +184,9 @@ describe("paymentSchema", () => {
     zip: "73301",
     plan: "installments" as const,
     advancePercent: "30",
+    method: "zelle" as const,
+    authSignature: "",
+    authAccepted: false,
     acceptTerms: true,
   };
 
@@ -157,6 +200,23 @@ describe("paymentSchema", () => {
   test("validates ZIP format", () => {
     expect(paymentSchema.safeParse({ ...payment, zip: "73301-1234" }).success).toBe(true);
     expect(issuePaths(paymentSchema.safeParse({ ...payment, zip: "ABCDE" }))).toEqual(["zip"]);
+  });
+
+  test("a card payment needs the signed authorization; transfers do not", () => {
+    const card = { ...payment, method: "card" as const };
+    expect(issuePaths(paymentSchema.safeParse(card))).toEqual(
+      expect.arrayContaining(["authSignature", "authAccepted"]),
+    );
+    expect(
+      paymentSchema.safeParse({
+        ...card,
+        authSignature: "Emily Smith",
+        authAccepted: true,
+      }).success,
+    ).toBe(true);
+    for (const method of ["zelle", "venmo", "cashapp"] as const) {
+      expect(paymentSchema.safeParse({ ...payment, method }).success).toBe(true);
+    }
   });
 
   test("enforces the minimum advance only for installments", () => {

@@ -11,11 +11,13 @@ export async function proxy(request: NextRequest) {
   const csp = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
+    // The Google Maps loader (address autocomplete) is trusted via
+    // 'strict-dynamic': it is injected by our nonced script.
     // Radix and motion components use inline style attributes.
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://img.freepik.com https://res.cloudinary.com https://api.dicebear.com",
+    "img-src 'self' data: blob: https://img.freepik.com https://res.cloudinary.com https://api.dicebear.com https://maps.gstatic.com https://maps.googleapis.com",
     "font-src 'self'",
-    `connect-src 'self' ${apiOrigin}${isDev ? " ws: wss:" : ""}`,
+    `connect-src 'self' ${apiOrigin} https://maps.googleapis.com https://places.googleapis.com${isDev ? " ws: wss:" : ""}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

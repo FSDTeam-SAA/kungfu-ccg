@@ -1,4 +1,9 @@
-import { FULL_PAY_DISCOUNT_RATE, MIN_ADVANCE_PERCENT } from "./constants";
+import {
+  CARD_FEE_RATE,
+  FULL_PAY_DISCOUNT_RATE,
+  MIN_ADVANCE_PERCENT,
+  type PaymentMethod,
+} from "./constants";
 
 // Display-side payment maths for the "Complete Your Payment" page.
 // The backend must recompute these from the quote; the frontend never decides
@@ -12,8 +17,12 @@ export interface PaymentBreakdown {
   orderTotal: number;
   /** Percent of the order covered by today's payment (100 when paying in full). */
   paidPercent: number;
-  /** Charged today. */
+  /** Applied to the order today (before any card fee). */
   dueToday: number;
+  /** Card fee on today's amount; 0 for Zelle, Venmo and Cash App. */
+  cardFee: number;
+  /** What the customer actually pays today: dueToday + cardFee. */
+  chargeToday: number;
   /** Left to pay on delivery. */
   remaining: number;
   /** What paying in full would cost, and how much that saves. */
@@ -33,7 +42,10 @@ export function calculatePayment(
   orderTotal: number,
   plan: PaymentPlan,
   advancePercent: number,
+  method: PaymentMethod = "zelle",
 ): PaymentBreakdown {
+  const feeOn = (amount: number) =>
+    method === "card" ? cents(amount * CARD_FEE_RATE) : 0;
   const fullPaySavings = cents(orderTotal * FULL_PAY_DISCOUNT_RATE);
   const fullPayAmount = cents(orderTotal - fullPaySavings);
 
@@ -43,6 +55,8 @@ export function calculatePayment(
       orderTotal,
       paidPercent: 100,
       dueToday: fullPayAmount,
+      cardFee: feeOn(fullPayAmount),
+      chargeToday: cents(fullPayAmount + feeOn(fullPayAmount)),
       remaining: 0,
       fullPayAmount,
       fullPaySavings,
@@ -56,6 +70,8 @@ export function calculatePayment(
     orderTotal,
     paidPercent: percent,
     dueToday,
+    cardFee: feeOn(dueToday),
+    chargeToday: cents(dueToday + feeOn(dueToday)),
     remaining: cents(orderTotal - dueToday),
     fullPayAmount,
     fullPaySavings,

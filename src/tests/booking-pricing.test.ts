@@ -9,7 +9,7 @@ import {
 import type { CreateOrderInput, VehicleShipment } from "@/features/booking/types";
 
 describe("calculatePayment", () => {
-  test("installments: advance today, rest on delivery (Figma example)", () => {
+  test("installments: down payment today, rest at pickup (Figma example)", () => {
     expect(calculatePayment(1000, "installments", 30)).toMatchObject({
       paidPercent: 30,
       dueToday: 300,
@@ -28,14 +28,35 @@ describe("calculatePayment", () => {
     });
   });
 
-  test("advance is clamped to the 20% minimum and rounded to cents", () => {
+  test("advance is clamped to the 30% down-payment minimum and rounded to cents", () => {
     expect(calculatePayment(999.99, "installments", 5)).toMatchObject({
-      paidPercent: 20,
-      dueToday: 200,
-      remaining: 799.99,
+      paidPercent: 30,
+      dueToday: 300,
+      remaining: 699.99,
     });
-    expect(clampAdvancePercent(Number.NaN)).toBe(20);
+    expect(clampAdvancePercent(Number.NaN)).toBe(30);
     expect(clampAdvancePercent(250)).toBe(100);
+  });
+
+  test("Zelle, Venmo and Cash App have no fee; card adds 3.5% on today's amount", () => {
+    for (const method of ["zelle", "venmo", "cashapp"] as const) {
+      expect(calculatePayment(1000, "installments", 30, method)).toMatchObject({
+        cardFee: 0,
+        chargeToday: 300,
+      });
+    }
+    expect(calculatePayment(1000, "installments", 30, "card")).toMatchObject({
+      dueToday: 300,
+      cardFee: 10.5,
+      chargeToday: 310.5,
+      remaining: 700,
+    });
+    // Pay in full: fee on the discounted amount.
+    expect(calculatePayment(1000, "full", 30, "card")).toMatchObject({
+      dueToday: 980,
+      cardFee: 34.3,
+      chargeToday: 1014.3,
+    });
   });
 });
 

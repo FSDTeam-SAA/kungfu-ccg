@@ -1,7 +1,20 @@
+"use client";
+
+import { motion, useReducedMotion } from "framer-motion";
 import type { ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { duration, ease, stagger } from "../motion";
+
+/** Parent (the step wrapper) staggers these in on "center". */
+export const cardVariants = {
+  enter: { opacity: 0, y: 10 },
+  center: { opacity: 1, y: 0 },
+};
+export const staggerParent = {
+  center: { transition: { staggerChildren: stagger.field } },
+};
 
 export function StepCard({
   title,
@@ -14,16 +27,24 @@ export function StepCard({
   children: ReactNode;
   className?: string;
 }) {
+  const reduced = useReducedMotion();
   return (
-    <section
-      className={cn("rounded-lg border bg-white p-5 shadow-sm sm:p-6", className)}
+    <motion.section
+      variants={reduced ? undefined : cardVariants}
+      transition={{ duration: duration.base, ease: ease.out }}
+      className={cn(
+        "rounded-lg border bg-white p-5 shadow-sm sm:p-6",
+        className,
+      )}
     >
-      <h2 className="text-primary text-xl font-semibold sm:text-2xl">{title}</h2>
+      <h2 className="text-primary text-xl font-semibold sm:text-2xl">
+        {title}
+      </h2>
       {description && (
         <p className="text-muted-foreground mt-1 text-sm">{description}</p>
       )}
       <div className="mt-5 grid gap-5">{children}</div>
-    </section>
+    </motion.section>
   );
 }
 

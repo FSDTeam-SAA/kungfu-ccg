@@ -1,7 +1,10 @@
 import { z } from "zod";
+import { ADDRESS_MESSAGES, checkUsAddress } from "./address";
+import { bookingConfig } from "./config";
 import {
   CATEGORIES,
   MIN_ADVANCE_PERCENT,
+  PAYMENT_METHODS,
   US_STATES,
   VEHICLE_TYPES,
 } from "./constants";
@@ -24,6 +27,58 @@ const requiredText = (label: string, max = 200) =>
 
 const optionalText = (max = 500) => z.string().trim().max(max);
 
+/** Full US street address (street, city, state, ZIP). Canada is redirected. */
+const usAddress = (label: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, `${label} is required`)
+    .max(200, `${label} is too long`)
+    .superRefine((v, ctx) => {
+      const r = checkUsAddress(v);
+      if (!r.ok && r.reason !== "empty") {
+        ctx.addIssue({ code: "custom", message: ADDRESS_MESSAGES[r.reason] });
+      }
+    });
+
+const VIN_PATTERN = /^[A-HJ-NPR-Z0-9]{17}$/i;
+const isValidYear = (v: string) => {
+  const year = Number(v);
+  return (
+    /^\d{4}$/.test(v) && year >= 1900 && year <= new Date().getFullYear() + 1
+  );
+};
+
+/** Each extra vehicle on the same booking ("Add another vehicle"). */
+export const extraVehicleSchema = z.object({
+  vehicleType: z
+    .enum(VEHICLE_TYPE_VALUES)
+    .optional()
+    .refine((v) => !!v, "Choose the vehicle type"),
+  year: z.string().trim().refine(isValidYear, "Enter a valid year"),
+  make: requiredText("Make", 60),
+  model: requiredText("Model", 60),
+  color: optionalText(40),
+  /** Suggested, not required. */
+  vin: z
+    .string()
+    .trim()
+    .refine(
+      (v) => v === "" || VIN_PATTERN.test(v),
+      "VIN must be 17 characters",
+    ),
+});
+export type ExtraVehicle = z.infer<typeof extraVehicleSchema>;
+
+export const emptyExtraVehicle: ExtraVehicle = {
+  vehicleType: undefined,
+  year: "",
+  make: "",
+  model: "",
+  color: "",
+  vin: "",
+};
+
 export function phoneDigits(value: string): string {
   return value.replace(/\D/g, "");
 }
@@ -43,7 +98,10 @@ const phone = (label: string) =>
 const optionalPhone = z
   .string()
   .trim()
-  .refine((v) => v === "" || isValidUsPhone(v), "Enter a valid US phone number");
+  .refine(
+    (v) => v === "" || isValidUsPhone(v),
+    "Enter a valid US phone number",
+  );
 
 /** Local calendar date as yyyy-mm-dd (what <input type="date"> uses). */
 export function todayIsoDate(now: Date = new Date()): string {
@@ -65,8 +123,12 @@ const positiveInt = /^[1-9]\d*$/;
 export const shipmentSchema = z
   .object({
     category: z.enum(CATEGORIES, { error: "Choose what you're shipping" }),
-    pickupLocation: requiredText("Pickup location"),
-    deliveryLocation: requiredText("Delivery location"),
+    pickupLocation: usAddress("Pickup address"),
+    deliveryLocation: usAddress("Delivery address"),
+    /** Standard 1–5 days, or expedite 1–2 days (+$300). Chosen on step 2. */
+    pickupSpeed: z.enum(["standard", "expedite"]),
+    /** Residential or commercial delivery (asked on step 1). */
+    deliveryLocationType: z.enum(["residential", "commercial"]).optional(),
     availableDate: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the first available pickup date")
@@ -77,7 +139,11 @@ export const shipmentSchema = z
     vehicleYear: z.string().trim(),
     vehicleMake: optionalText(60),
     vehicleModel: optionalText(60),
+    vehicleColor: optionalText(40),
     vin: z.string().trim(),
+    additionalVehicles: z
+      .array(extraVehicleSchema)
+      .max(bookingConfig.maxVehicles - 1),
     trailerType: z.enum(["open", "enclosed"]).optional(),
     condition: z.enum(["running", "non_running"]).optional(),
 
@@ -176,7 +242,11 @@ export const emptyShipment: ShipmentFormValues = {
   category: "vehicle",
   pickupLocation: "",
   deliveryLocation: "",
+  deliveryLocationType: "residential",
   availableDate: "",
+  pickupSpeed: "standard",
+  vehicleColor: "",
+  additionalVehicles: [],
   vehicleType: undefined,
   vehicleYear: "",
   vehicleMake: "",
@@ -230,7 +300,7 @@ const locationDetailsSchema = z.object({
   locationType: z.enum(["residential", "commercial"], {
     error: "Choose residential or commercial",
   }),
-  address: requiredText("Full address", 200),
+  address: usAddress("Full address"),
   contactName: requiredText("Contact name", 120),
   contactPhone: phone("Contact phone"),
   secondaryName: optionalText(120),
@@ -249,6 +319,10 @@ export const detailsSchema = z.object({
 
 export type DetailsFormValues = z.infer<typeof detailsSchema>;
 
+/** Step 2 of 3 holds the customer's contact and the pickup/delivery details. */
+export const scheduleContactSchema = contactSchema.extend(detailsSchema.shape);
+export type ScheduleContactFormValues = z.infer<typeof scheduleContactSchema>;
+
 // ---------------------------------------------------------------------------
 // Step 5 — Complete your payment (billing + payment option)
 // ---------------------------------------------------------------------------
@@ -264,14 +338,38 @@ export const paymentSchema = z
       .regex(/^\d{5}(-\d{4})?$/, "Enter a valid ZIP code"),
     plan: z.enum(["full", "installments"]),
     advancePercent: z.string().trim(),
+    method: z.enum(PAYMENT_METHODS),
+    /** Typed signature for the credit-card authorization (anti-chargeback). */
+    authSignature: z.string().trim().max(120),
+    authAccepted: z.boolean(),
     acceptTerms: z
       .boolean()
       .refine((v) => v, "You must accept the terms to continue"),
   })
   .superRefine((v, ctx) => {
+    if (v.method === "card") {
+      if (v.authSignature.length < 3) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["authSignature"],
+          message: "Type your full name to sign the authorization",
+        });
+      }
+      if (!v.authAccepted) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["authAccepted"],
+          message: "You must authorize the card charge to continue",
+        });
+      }
+    }
     if (v.plan !== "installments") return;
     const n = Number(v.advancePercent);
-    if (!/^\d{1,3}$/.test(v.advancePercent) || n < MIN_ADVANCE_PERCENT || n > 100) {
+    if (
+      !/^\d{1,3}$/.test(v.advancePercent) ||
+      n < MIN_ADVANCE_PERCENT ||
+      n > 100
+    ) {
       ctx.addIssue({
         code: "custom",
         path: ["advancePercent"],
@@ -281,3 +379,8 @@ export const paymentSchema = z
   });
 
 export type PaymentFormValues = z.infer<typeof paymentSchema>;
+/** What a draft may keep: never the signature, consent or anything card-related. */
+export type SavedPayment = Omit<
+  PaymentFormValues,
+  "acceptTerms" | "authSignature" | "authAccepted"
+>;

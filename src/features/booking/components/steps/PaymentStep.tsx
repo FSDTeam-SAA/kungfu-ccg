@@ -31,9 +31,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { siteContent } from "@/components/layout/site-content";
+import { bookingConfig } from "../../config";
 import { cn } from "@/lib/utils";
 import {
   ADVANCE_PRESETS,
+  CARD_FEE_RATE,
+  PAYMENT_METHODS,
+  type PaymentMethod,
   DEFAULT_ADVANCE_PERCENT,
   FULL_PAY_DISCOUNT_RATE,
   MIN_ADVANCE_PERCENT,
@@ -44,7 +48,11 @@ import { formatUsd } from "../../format";
 import { useCreateOrder } from "../../hooks/useBookingApi";
 import { isSafePaymentUrl } from "../../payload";
 import { calculatePayment, type PaymentBreakdown } from "../../pricing";
-import { paymentSchema, type PaymentFormValues } from "../../schemas";
+import {
+  paymentSchema,
+  type PaymentFormValues,
+  type SavedPayment,
+} from "../../schemas";
 import { useBookingStore } from "../../store/booking.store";
 import type { Quote } from "../../types";
 import { TextField } from "../fields/TextField";
@@ -70,7 +78,11 @@ export function PaymentStep() {
       zip: "",
       plan: "installments",
       advancePercent: String(DEFAULT_ADVANCE_PERCENT),
+      method: "zelle",
       ...saved,
+      // The signature and consent are never kept in a draft: sign again.
+      authSignature: "",
+      authAccepted: false,
       acceptTerms: false,
     },
     mode: "onTouched",
@@ -82,11 +94,31 @@ export function PaymentStep() {
     name: "advancePercent",
   });
 
+  const method = useWatch({ control: form.control, name: "method" });
+
   if (!quote || !details) return null; // guarded by BookingFlow
 
-  const breakdown = calculatePayment(quote.total, plan, Number(advancePercent));
+  const breakdown = calculatePayment(
+    quote.total,
+    plan,
+    Number(advancePercent),
+    method,
+  );
 
-  const onSubmit = async ({ acceptTerms, ...values }: PaymentFormValues) => {
+  // The payment method and card authorization are collected here in the UI
+  // only. Sending them to the backend is part of the API integration (pending).
+  const onSubmit = async (form: PaymentFormValues) => {
+    // Drafts never keep the signature or consent: save only the safe fields.
+    const values: SavedPayment = {
+      billingAddress: form.billingAddress,
+      city: form.city,
+      state: form.state,
+      zip: form.zip,
+      plan: form.plan,
+      advancePercent: form.advancePercent,
+      method: form.method,
+    };
+    const { acceptTerms } = form;
     savePayment(values);
     try {
       const order = await createOrder.mutateAsync({
@@ -102,7 +134,9 @@ export function PaymentStep() {
         payment: {
           plan: values.plan,
           advancePercent:
-            values.plan === "installments" ? Number(values.advancePercent) : null,
+            values.plan === "installments"
+              ? Number(values.advancePercent)
+              : null,
         },
         acceptTerms: acceptTerms as true,
       });
@@ -143,10 +177,14 @@ export function PaymentStep() {
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:items-start">
           <div className="grid gap-6">
-            <PaymentOptionCard
-              control={form.control}
-              breakdown={breakdown}
-            />
+            <PaymentOptionCard control={form.control} breakdown={breakdown} />
+            <PaymentMethodCard control={form.control} method={method} />
+            {method === "card" && (
+              <CardAuthorizationCard
+                control={form.control}
+                charge={breakdown.chargeToday}
+              />
+            )}
             {plan === "installments" && (
               <AdvancePaymentCard
                 control={form.control}
@@ -168,6 +206,7 @@ export function PaymentStep() {
               control={form.control}
               quote={quote}
               breakdown={breakdown}
+              method={method}
               busy={busy}
               onPayFull={payFullInstead}
             />
@@ -215,7 +254,10 @@ function Card({
 }) {
   return (
     <section
-      className={cn("rounded-lg border bg-white p-5 shadow-sm sm:p-6", className)}
+      className={cn(
+        "rounded-lg border bg-white p-5 shadow-sm sm:p-6",
+        className,
+      )}
     >
       {children}
     </section>
@@ -319,7 +361,10 @@ function PaymentOptionCard({
 }) {
   return (
     <Card>
-      <CardHeading title={copy.optionTitle} description={copy.optionDescription} />
+      <CardHeading
+        title={copy.optionTitle}
+        description={copy.optionDescription}
+      />
       <FormField
         control={control}
         name="plan"
@@ -390,7 +435,9 @@ function PlanOption({
           <Check className="text-primary hidden size-4 group-data-[state=checked]:block" />
         </span>
         <span className="text-muted-foreground text-xs">{description}</span>
-        <span className="text-primary mt-1 text-base font-medium">{amount}</span>
+        <span className="text-primary mt-1 text-base font-medium">
+          {amount}
+        </span>
       </span>
     </RadioGroup.Item>
   );
@@ -455,7 +502,9 @@ function AdvancePaymentCard({
         name="advancePercent"
         render={({ field }) => (
           <FormItem className="mt-4">
-            <FormLabel className="text-sm font-normal">{copy.customLabel}</FormLabel>
+            <FormLabel className="text-sm font-normal">
+              {copy.customLabel}
+            </FormLabel>
             <div className="flex items-center gap-3">
               <div className="relative flex-1">
                 <FormControl>
@@ -509,7 +558,9 @@ function PaymentProgressCard({ breakdown }: { breakdown: PaymentBreakdown }) {
       />
       <div className="flex justify-between text-sm">
         <span className="text-primary">{breakdown.paidPercent}% Paid</span>
-        <span className="text-muted-foreground">{remainingPercent}% Remaining</span>
+        <span className="text-muted-foreground">
+          {remainingPercent}% Remaining
+        </span>
       </div>
       <div
         className="bg-muted mt-2 h-2 overflow-hidden rounded-full"
@@ -536,13 +587,15 @@ function PaymentProgressCard({ breakdown }: { breakdown: PaymentBreakdown }) {
           dot="bg-muted-foreground/40"
           label="Remaining"
           value={formatUsd(breakdown.remaining)}
-          note="Due on delivery"
+          note="Due at pickup"
         />
         <ProgressFigure
           dot="bg-primary"
           label="Total"
           value={formatUsd(
-            breakdown.plan === "full" ? breakdown.fullPayAmount : breakdown.orderTotal,
+            breakdown.plan === "full"
+              ? breakdown.fullPayAmount
+              : breakdown.orderTotal,
           )}
           note="Order total"
         />
@@ -580,12 +633,14 @@ function BreakdownCard({
   control,
   quote,
   breakdown,
+  method,
   busy,
   onPayFull,
 }: {
   control: C;
   quote: Quote;
   breakdown: PaymentBreakdown;
+  method: PaymentMethod;
   busy: boolean;
   onPayFull: () => void;
 }) {
@@ -596,10 +651,7 @@ function BreakdownCard({
     <Card>
       <h3 className="text-base font-medium">{copy.breakdownTitle}</h3>
       <dl className="mt-4 divide-y text-sm">
-        <BreakdownRow
-          label="Shipping price"
-          value={formatUsd(quote.price)}
-        />
+        <BreakdownRow label="Shipping price" value={formatUsd(quote.price)} />
         {offerClaimed && quote.offer && (
           <BreakdownRow
             label="Limited offer"
@@ -618,7 +670,7 @@ function BreakdownCard({
             />
             <BreakdownRow
               label="Remaining Balance"
-              note="Due on delivery"
+              note="Due at pickup"
               value={formatUsd(breakdown.remaining)}
             />
           </>
@@ -630,10 +682,24 @@ function BreakdownCard({
             valueClassName="text-(--brand-success)"
           />
         )}
-        <BreakdownRow label="Service Fee" note="Included" value={formatUsd(0)} />
+        {method === "card" ? (
+          <BreakdownRow
+            label={copy.cardFeeLabel}
+            note={`${(CARD_FEE_RATE * 100).toFixed(1).replace(/\.0$/, "")}% of today's payment`}
+            value={`+${formatUsd(breakdown.cardFee)}`}
+          />
+        ) : (
+          <BreakdownRow
+            label="Payment fee"
+            note={copy.noFee}
+            value={formatUsd(0)}
+          />
+        )}
         <BreakdownRow
           label="Order Total"
-          value={formatUsd(installments ? breakdown.orderTotal : breakdown.fullPayAmount)}
+          value={formatUsd(
+            installments ? breakdown.orderTotal : breakdown.fullPayAmount,
+          )}
           valueClassName="text-primary text-base font-semibold"
         />
       </dl>
@@ -673,7 +739,8 @@ function BreakdownCard({
       <div className="mt-4 grid gap-2">
         <Button type="submit" size="lg" disabled={busy}>
           {busy && <Loader2 className="animate-spin" />}
-          {copy.payNow} · {formatUsd(breakdown.dueToday)}
+          {method === "card" ? copy.payNow : copy.placeOrder} ·{" "}
+          {formatUsd(breakdown.chargeToday)}
         </Button>
         {installments && (
           <Button
@@ -688,7 +755,7 @@ function BreakdownCard({
           </Button>
         )}
         <p className="text-muted-foreground text-center text-xs">
-          {copy.redirectNote}
+          {method === "card" ? copy.redirectNote : copy.redirectNoteTransfer}
         </p>
       </div>
     </Card>
@@ -710,7 +777,9 @@ function BreakdownRow({
     <div className="flex items-start justify-between gap-3 py-3">
       <dt>
         {label}
-        {note && <span className="text-muted-foreground block text-xs">{note}</span>}
+        {note && (
+          <span className="text-muted-foreground block text-xs">{note}</span>
+        )}
       </dt>
       <dd className={cn("tabular-nums", valueClassName)}>{value}</dd>
     </div>
@@ -746,6 +815,141 @@ function TrustCard() {
             </li>
           ))}
         </ul>
+      </div>
+    </Card>
+  );
+}
+
+const METHOD_LABELS: Record<PaymentMethod, string> = {
+  zelle: bookingConfig.payees.zelle.label,
+  venmo: bookingConfig.payees.venmo.label,
+  cashapp: bookingConfig.payees.cashapp.label,
+  card: "Credit card",
+};
+
+function PaymentMethodCard({
+  control,
+  method,
+}: {
+  control: C;
+  method: PaymentMethod;
+}) {
+  const feeRate = (CARD_FEE_RATE * 100).toFixed(1).replace(/\.0$/, "");
+  return (
+    <Card>
+      <CardHeading
+        title={copy.methodTitle}
+        description={copy.methodDescription}
+      />
+      <FormField
+        control={control}
+        name="method"
+        render={({ field }) => (
+          <RadioGroup.Root
+            value={field.value}
+            onValueChange={field.onChange}
+            aria-label={copy.methodTitle}
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            {PAYMENT_METHODS.map((m) => (
+              <RadioGroup.Item
+                key={m}
+                value={m}
+                className={cn(
+                  "group flex min-h-14 items-center gap-3 rounded-md border p-4 text-left outline-none transition-colors",
+                  "hover:border-primary/60 focus-visible:ring-ring/50 focus-visible:ring-[3px]",
+                  "data-[state=checked]:border-primary data-[state=checked]:bg-accent data-[state=checked]:border-2",
+                )}
+              >
+                <span className="border-input group-data-[state=checked]:border-primary flex size-4 shrink-0 items-center justify-center rounded-full border">
+                  <RadioGroup.Indicator className="bg-primary size-2 rounded-full" />
+                </span>
+                <span className="flex-1 text-sm font-medium">
+                  {METHOD_LABELS[m]}
+                </span>
+                <span
+                  className={cn(
+                    "rounded px-2 py-0.5 text-xs font-medium",
+                    m === "card"
+                      ? "bg-amber-100 text-amber-900"
+                      : "bg-(--brand-success)/10 text-(--brand-success)",
+                  )}
+                >
+                  {m === "card"
+                    ? fill(copy.cardFeeBadge, { rate: feeRate })
+                    : copy.noFee}
+                </span>
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup.Root>
+        )}
+      />
+
+      {method !== "card" && (
+        <div className="bg-muted/50 mt-4 grid gap-1 rounded-md p-4 text-sm">
+          <p className="font-medium">{copy.payeeTitle}</p>
+          <p>
+            <span className="font-semibold">{METHOD_LABELS[method]}:</span>{" "}
+            {bookingConfig.payees[method].detail}
+          </p>
+          <p className="text-muted-foreground text-xs">{copy.payeeNote}</p>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Signed authorization (anti-chargeback), required before any card charge. */
+function CardAuthorizationCard({
+  control,
+  charge,
+}: {
+  control: C;
+  charge: number;
+}) {
+  const today = new Date().toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+  return (
+    <Card>
+      <CardHeading title={copy.cardAuthTitle} />
+      <p className="bg-muted/50 rounded-md p-4 text-sm leading-relaxed">
+        {copy.cardAuthText} <strong>Amount: {formatUsd(charge)}.</strong>
+      </p>
+      <div className="mt-4 grid gap-4">
+        <FormField
+          control={control}
+          name="authAccepted"
+          render={({ field }) => (
+            <FormItem>
+              <div className="flex items-start gap-2.5">
+                <FormControl>
+                  <Checkbox
+                    checked={field.value}
+                    onCheckedChange={(v) => field.onChange(v === true)}
+                    onBlur={field.onBlur}
+                    ref={field.ref}
+                    className="mt-0.5"
+                  />
+                </FormControl>
+                <FormLabel className="text-sm font-normal">
+                  {copy.cardAuthAccept}
+                </FormLabel>
+              </div>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <TextField
+          control={control}
+          name="authSignature"
+          label={copy.cardAuthSignature}
+          autoComplete="off"
+          description={`Signed electronically on ${today}`}
+          required
+        />
       </div>
     </Card>
   );

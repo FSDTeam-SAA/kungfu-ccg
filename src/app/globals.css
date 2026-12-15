@@ -131,3 +131,20 @@
     font-family: "Poppins", sans-serif;
   }
 }
+
+/* Booking offer motion (decorative; disabled under prefers-reduced-motion). */
+@keyframes claim-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgb(212 175 55 / 0.55); }
+  50% { transform: scale(1.03); box-shadow: 0 0 0 14px rgb(212 175 55 / 0); }
+}
+@keyframes sheen {
+  0% { transform: translateX(-120%) skewX(-20deg); }
+  60%, 100% { transform: translateX(260%) skewX(-20deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .animate-claim-pulse { animation: claim-pulse 2.4s ease-in-out infinite; }
+  .animate-sheen { animation: sheen 3.2s ease-in-out infinite; }
+}
+
+/* Booking hero: dashed route flows, truck drives pickup -> delivery. */
+@keyframes route-dash { to { stroke-dashoffset: -24; } }
