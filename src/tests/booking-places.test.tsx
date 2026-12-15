@@ -21,6 +21,11 @@ const comp = (types: string[], longText: string, shortText = longText) => ({
   shortText,
 });
 
+test("address autocomplete is switched off by default", () => {
+  const real = jest.requireActual("@/features/booking/lib/places");
+  expect(real.placesEnabled()).toBe(false);
+});
+
 describe("composeUsAddress", () => {
   const full = [
     comp(["street_number"], "1234"),
@@ -67,7 +72,9 @@ function Harness() {
           name="addr"
           label="Pickup address"
         />
-        <output data-testid="value">{useWatch({ control: form.control, name: "addr" })}</output>
+        <output data-testid="value">
+          {useWatch({ control: form.control, name: "addr" })}
+        </output>
       </form>
     </Form>
   );

@@ -1,13 +1,17 @@
-// Google Places (New) for address autocomplete. Loaded only when a customer
-// focuses an address field, and only if NEXT_PUBLIC_GOOGLE_PLACES_API_KEY is
-// set. With no key every address field stays a plain text input.
+// Google Places (New) for address autocomplete. Currently switched OFF
+// (bookingConfig.addressAutocomplete). When on, it loads only when a customer
+// focuses an address field and NEXT_PUBLIC_GOOGLE_PLACES_API_KEY is set.
 //
 // The key is public by design (it ships to the browser): restrict it in Google
 // Cloud to the portal's domain and to the Places API only.
 
+import { bookingConfig } from "../config";
+
 const KEY = process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY ?? "";
 
-export const placesEnabled = (): boolean => KEY !== "";
+/** Needs both the config switch and a key; otherwise addresses are plain inputs. */
+export const placesEnabled = (): boolean =>
+  bookingConfig.addressAutocomplete && KEY !== "";
 
 // Minimal shapes for the parts of the Maps JS API we use (no @types needed).
 interface AddressComponent {
@@ -92,11 +96,12 @@ export async function suggest(
   sessionToken: unknown,
 ): Promise<AddressSuggestion[]> {
   const { AutocompleteSuggestion } = await getLibrary();
-  const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
-    input,
-    sessionToken,
-    includedRegionCodes: ["us"],
-  });
+  const { suggestions } =
+    await AutocompleteSuggestion.fetchAutocompleteSuggestions({
+      input,
+      sessionToken,
+      includedRegionCodes: ["us"],
+    });
   return suggestions
     .map((s) => s.placePrediction)
     .filter((p): p is PlacePrediction => p !== null)
@@ -108,12 +113,15 @@ export async function suggest(
  * "street, city, state zip" from Google's address components, or null if a
  * part is missing (e.g. the customer picked a city, not a street address).
  */
-export function composeUsAddress(components: AddressComponent[]): string | null {
+export function composeUsAddress(
+  components: AddressComponent[],
+): string | null {
   const find = (type: string) => components.find((c) => c.types.includes(type));
   const number = find("street_number")?.longText;
   const route = find("route")?.longText;
   const unit = find("subpremise")?.longText;
-  const street = [number, route].filter(Boolean).join(" ") + (unit ? ` #${unit}` : "");
+  const street =
+    [number, route].filter(Boolean).join(" ") + (unit ? ` #${unit}` : "");
   const city = (
     find("locality") ??
     find("postal_town") ??

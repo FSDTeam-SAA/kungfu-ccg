@@ -27,16 +27,30 @@ test("production pages have unique nonces and forbid injected inline scripts", a
   expect(mockedGetToken).not.toHaveBeenCalled();
 });
 
-test("CSP allows only the Google hosts address autocomplete needs", async () => {
+test("CSP allows no Google hosts while address autocomplete has no key", async () => {
+  delete process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY;
   const csp =
     (await proxy(new NextRequest("https://app.example.com/"))).headers.get(
       "Content-Security-Policy",
     ) ?? "";
-  expect(csp).toMatch(/connect-src [^;]*https:\/\/maps\.googleapis\.com/);
-  expect(csp).toMatch(/connect-src [^;]*https:\/\/places\.googleapis\.com/);
-  expect(csp).toMatch(/img-src [^;]*https:\/\/maps\.gstatic\.com/);
-  // The script itself is trusted through the nonce, not by allowing a host.
-  expect(csp).not.toMatch(/script-src [^;]*googleapis/);
+  expect(csp).not.toMatch(/google/);
+});
+
+test("with a key, CSP allows only the Google hosts autocomplete needs", async () => {
+  process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY = "test-key";
+  try {
+    const csp =
+      (await proxy(new NextRequest("https://app.example.com/"))).headers.get(
+        "Content-Security-Policy",
+      ) ?? "";
+    expect(csp).toMatch(/connect-src [^;]*https:\/\/maps\.googleapis\.com/);
+    expect(csp).toMatch(/connect-src [^;]*https:\/\/places\.googleapis\.com/);
+    expect(csp).toMatch(/img-src [^;]*https:\/\/maps\.gstatic\.com/);
+    // The script itself is trusted through the nonce, not by allowing a host.
+    expect(csp).not.toMatch(/script-src [^;]*googleapis/);
+  } finally {
+    delete process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY;
+  }
 });
 
 test("guests cannot access dashboard pages", async () => {

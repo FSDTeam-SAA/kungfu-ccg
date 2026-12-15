@@ -8,6 +8,14 @@ export async function proxy(request: NextRequest) {
   const apiOrigin = process.env.NEXT_PUBLIC_API_URL
     ? new URL(process.env.NEXT_PUBLIC_API_URL).origin
     : "";
+  // Google hosts are allowed only when address autocomplete has a key.
+  const places = !!process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY;
+  const googleConnect = places
+    ? " https://maps.googleapis.com https://places.googleapis.com"
+    : "";
+  const googleImg = places
+    ? " https://maps.gstatic.com https://maps.googleapis.com"
+    : "";
   const csp = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
@@ -15,9 +23,9 @@ export async function proxy(request: NextRequest) {
     // 'strict-dynamic': it is injected by our nonced script.
     // Radix and motion components use inline style attributes.
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://img.freepik.com https://res.cloudinary.com https://api.dicebear.com https://maps.gstatic.com https://maps.googleapis.com",
+    `img-src 'self' data: blob: https://img.freepik.com https://res.cloudinary.com https://api.dicebear.com${googleImg}`,
     "font-src 'self'",
-    `connect-src 'self' ${apiOrigin} https://maps.googleapis.com https://places.googleapis.com${isDev ? " ws: wss:" : ""}`,
+    `connect-src 'self' ${apiOrigin}${googleConnect}${isDev ? " ws: wss:" : ""}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

@@ -27,6 +27,12 @@ export const bookingConfig = {
     standardDays: "1–5",
     expediteDays: "1–2",
   },
+  /**
+   * Google Places suggestions on address fields. OFF until a key is available:
+   * set to true AND set NEXT_PUBLIC_GOOGLE_PLACES_API_KEY to enable. While off,
+   * addresses are plain text inputs (same validation).
+   */
+  addressAutocomplete: false,
   /** Max vehicles per booking (primary + extras). */
   maxVehicles: 10,
   /** PLACEHOLDER payee details for no-fee transfers. Replace before launch. */
